@@ -129,22 +129,22 @@ func logError(err error, title, tag string, level sentry.Level, extra any) {
 	} else {
 		day := time.Now().Format("2006-01-02")
 		var file *os.File
-		var err error
+		var newErr error
 		//check file exists
-		_, err = os.Stat(day + ".log")
-		if os.IsNotExist(err) {
+		_, newErr = os.Stat(day + ".log")
+		if os.IsNotExist(newErr) {
 			//create file
-			file, err = os.Create(day + ".log")
-			if err != nil {
-				slog.Info("Failed to create log file", "error", err)
+			file, newErr = os.Create(day + ".log")
+			if newErr != nil {
+				slog.Info("Failed to create log file", "error", newErr)
 			}
-		} else if err != nil {
-			slog.Info("Failed to check log file", "error", err)
+		} else if newErr != nil {
+			slog.Info("Failed to check log file", "error", newErr)
 		} else {
 			//open file
-			file, err = os.OpenFile(day+".log", os.O_APPEND|os.O_WRONLY, 0644)
-			if err != nil {
-				slog.Info("Failed to open log file", "error", err)
+			file, newErr = os.OpenFile(day+".log", os.O_APPEND|os.O_WRONLY, 0644)
+			if newErr != nil {
+				slog.Info("Failed to open log file", "error", newErr)
 			}
 		}
 		defer file.Close()
