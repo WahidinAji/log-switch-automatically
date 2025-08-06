@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 var logMode string
 
 func main() {
+
+	ctx := context.TODO()
 
 	sentryDSN, ok := os.LookupEnv("SENTRY_DSN")
 	if ok {
@@ -38,7 +41,7 @@ func main() {
 
 	db, err := sql.Open("postgres", "user=postgres password=yourpassword dbname=yourdb sslmode=disable")
 	if err != nil {
-		logError(err, "main", sentry.LevelError, nil)
+		logError(err, "failed to connect to database", "database", sentry.LevelError, nil)
 		return
 	}
 	defer db.Close()
@@ -51,13 +54,12 @@ func main() {
 
 	r.Get("/error", func(w http.ResponseWriter, r *http.Request) {
 		error := errors.New("An error occurred")
-		logError(error, "getUser", sentry.LevelError, nil)
+		logError(error, "test error", "error", sentry.LevelError, nil)
 		http.Error(w, "An error occurred", http.StatusInternalServerError)
 	})
 	r.Get("/users", func(w http.ResponseWriter, r *http.Request) {
-		users, err := getUser(db)
+		users, err := getUser(db, ctx)
 		if err != nil {
-			logError(err, "getUser error", sentry.LevelError, nil)
 			w.Write([]byte("Failed to get users"))
 			return
 		}
@@ -74,10 +76,15 @@ type User struct {
 	Name string
 }
 
-func getUser(db *sql.DB) (users []User, err error) {
-	rows, err := db.Query("SELECT * FROM users")
+func getUser(db *sql.DB, ctx context.Context) (users []User, err error) {
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		logError(err, "getUser", sentry.LevelError, nil)
+		logError(err, "failed to get connection", "getUser", sentry.LevelError, nil)
+		return
+	}
+	rows, err := conn.QueryContext(ctx, "SELECT * FROM users")
+	if err != nil {
+		logError(err, "failed to query", "getUser", sentry.LevelError, nil)
 		return
 	}
 	defer rows.Close()
@@ -86,29 +93,38 @@ func getUser(db *sql.DB) (users []User, err error) {
 		var name string
 		err = rows.Scan(&id, &name)
 		if err != nil {
-			logError(err, "getUser", sentry.LevelError, nil)
+			logError(err, "failed to scan", "getUser", sentry.LevelError, nil)
 			return
 		}
 		users = append(users, User{ID: id, Name: name})
 	}
 	if err = rows.Err(); err != nil {
-		logError(err, "getUser", sentry.LevelError, nil)
+		logError(err, "rows error", "getUser", sentry.LevelError, nil)
 		return
 	}
 	return users, nil
 }
 
-func logError(err error, tag string, level sentry.Level, extra any) {
-	slog.Info("Logging error to Sentry", "error", err)
+func logError(err error, title, tag string, level sentry.Level, extra any) {
+	// slog.Info("Logging error to Sentry", "error", err)
 	if logMode == "sentry" {
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetLevel(level)
-			scope.SetTag("tag", tag)
-			if extra != nil {
-				scope.SetExtra("error", extra)
-			}
-			sentry.CaptureMessage(err.Error())
-			sentry.CaptureException(err)
+
+		sentry.CaptureEvent(&sentry.Event{
+			Message: title,
+			Level:   level,
+			Tags: map[string]string{
+				"tag": tag,
+			},
+			Extra: map[string]interface{}{
+				"extra": extra,
+			},
+			Exception: []sentry.Exception{
+				{
+					Type:   title,
+					Value:  err.Error(),
+					Module: tag,
+				},
+			},
 		})
 	} else {
 		day := time.Now().Format("2006-01-02")
@@ -133,7 +149,7 @@ func logError(err error, tag string, level sentry.Level, extra any) {
 		}
 		defer file.Close()
 		logger := slog.New(slog.NewJSONHandler(file, nil))
-		logger.Error("Error occurred",
+		logger.Error(title,
 			"error", err,
 			"tag", tag,
 			"level", level,
